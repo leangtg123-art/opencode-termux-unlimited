@@ -8,8 +8,9 @@
   "anonymous": true,
   "warp": {
     "enabled": true,
-    "pool_size": 6,
-    "stack": "ipv6",
+    "proxy_fallback": true,
+    "pool_size": 4,
+    "stack": "ipv4",
     "source_ipv6": ""
   },
   "proxies": [
@@ -38,7 +39,8 @@
     "connect_timeout_seconds": 10,
     "failure_cooldown_seconds": 15,
     "attempt_timeout_seconds": 0,
-    "first_event_timeout_seconds": 0
+    "first_event_timeout_seconds": 0,
+    "max_anonymous_exits": 32
   },
   "logging": {
     "level": "info",

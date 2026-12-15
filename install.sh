@@ -108,15 +108,24 @@ BRIDGE_CONFIG_DIR="$HOME/.config/openrouter-bridge"
 mkdir -p "$BIN_DIR" "$LOCAL_BIN" "$CONFIG_DIR" "$BRIDGE_DIR" "$BRIDGE_CONFIG_DIR"
 
 # 2. Download and setup opencode2api engine
-OPENCODE2API_VER="v1.4.6"
+OPENCODE2API_VER="v1.5.2"
 ENGINE_URL="https://github.com/jasonxu114514/opencode2api/releases/download/${OPENCODE2API_VER}/opencode2api_${OPENCODE2API_VER}_linux_arm64.tar.gz"
 
 echo "[*] Downloading opencode2api engine (${OPENCODE2API_VER})..."
 TMP_ARCHIVE="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode2api.tar.gz"
+TMP_SHA="${TMP_ARCHIVE}.sha256"
 curl -sSL "$ENGINE_URL" -o "$TMP_ARCHIVE"
+curl -sSL "${ENGINE_URL}.sha256" -o "$TMP_SHA"
+EXPECTED_SHA=$(awk '{print $1}' "$TMP_SHA" | head -n 1)
+ACTUAL_SHA=$(sha256sum "$TMP_ARCHIVE" | awk '{print $1}')
+if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+    echo "[-] Engine checksum verification failed (expected: ${EXPECTED_SHA:-none}, got: ${ACTUAL_SHA:-none})"
+    rm -f "$TMP_ARCHIVE" "$TMP_SHA"
+    exit 1
+fi
 tar -zxvf "$TMP_ARCHIVE" -C "$BIN_DIR" --strip-components=1 opencode2api_${OPENCODE2API_VER}_linux_arm64/opencode2api
 chmod +x "$BIN_DIR/opencode2api"
-rm -f "$TMP_ARCHIVE"
+rm -f "$TMP_ARCHIVE" "$TMP_SHA"
 
 # 3. Create daemon double-fork spawner
 cat << 'EOF' > "$INSTALL_DIR/daemon_spawn.py"
@@ -165,6 +174,7 @@ EOF
 chmod +x "$INSTALL_DIR/daemon_spawn.py"
 
 # 4. Create Unlimited Proxy configuration (Port 8080)
+if [ ! -f "$INSTALL_DIR/config.json" ]; then
 cat << 'EOF' > "$INSTALL_DIR/config.json"
 {
   "listen": "127.0.0.1:8080",
@@ -176,8 +186,9 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
   "anonymous": true,
   "warp": {
     "enabled": true,
-    "pool_size": 6,
-    "stack": "ipv6",
+    "proxy_fallback": true,
+    "pool_size": 4,
+    "stack": "ipv4",
     "source_ipv6": ""
   },
   "proxies": [
@@ -206,7 +217,8 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
     "connect_timeout_seconds": 10,
     "failure_cooldown_seconds": 15,
     "attempt_timeout_seconds": 0,
-    "first_event_timeout_seconds": 0
+    "first_event_timeout_seconds": 0,
+    "max_anonymous_exits": 32
   },
   "logging": {
     "level": "info",
@@ -222,6 +234,14 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
   }
 }
 EOF
+else
+    TMP_CFG=$(mktemp)
+    jq '
+      .warp = ((.warp // {}) + {"enabled": true, "proxy_fallback": true, "pool_size": 4})
+      | .warp.stack = (if ((.warp.source_ipv6 // "") != "") then "ipv6" else "ipv4" end)
+      | .performance = ((.performance // {}) + {"max_anonymous_exits": 32})
+    ' "$INSTALL_DIR/config.json" > "$TMP_CFG" && mv "$TMP_CFG" "$INSTALL_DIR/config.json" || rm -f "$TMP_CFG"
+fi
 
 # 5. Install opencode-proxy manager CLI
 cat << 'EOF' > "$LOCAL_BIN/opencode-proxy"
@@ -245,7 +265,7 @@ get_pid() {
         fi
     fi
     local found
-    found=$(pgrep -f "$BIN" | head -n 1)
+    found=$(pgrep -f "^$BIN" | head -n 1)
     if [ -n "$found" ]; then
         echo "$found" > "$PID_FILE"
         echo "$found"
@@ -267,7 +287,7 @@ start_proxy() {
 
     # Clear conflicting proxies on port 8080/8081
     pkill -9 -f "proxy.py" 2>/dev/null || true
-    pkill -9 -f "$BIN" 2>/dev/null || true
+    pkill -9 -f "^$BIN" 2>/dev/null || true
     rm -f "$PID_FILE"
     sleep 0.5
 
@@ -308,7 +328,7 @@ start_proxy() {
 
 kill_all_proxies() {
     echo "[*] Forcefully terminating all proxy engines, daemons, and port listeners..."
-    pkill -9 -f "opencode2api" 2>/dev/null || true
+    pkill -9 -f "^$BIN" 2>/dev/null || true
     pkill -9 -f "proxy.py" 2>/dev/null || true
     pkill -9 -f "openrouter-bridge" 2>/dev/null || true
     pkill -9 -f "bridge.py" 2>/dev/null || true
@@ -1362,22 +1382,15 @@ if [ ! -f "$CONFIG_DIR/opencode.jsonc" ]; then
       },
       "models": {
         "deepseek-v4.1-flash-free": {},
-        "glm-5.3-flash-free": {
-          "variants": {
-            "low": { "reasoningEffort": "low" },
-            "medium": { "reasoningEffort": "medium" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
-        },
+        "big-pickle": {},
         "nemotron-3.5-lightning-free": {},
         "nemotron-3.5-super-vl-free": {},
-        "flint-40b-free": {},
-        "big-pickle": {},
-        "crouton-alpha-free": {},
-        "beam-free": {},
         "mimo-v2.6-flash-free": {},
-        "pulse-alpha-free": {}
+        "flint-v1.1-free": {},
+        "hy4-flash-free": {},
+        "iceman-free": {},
+        "muse-ember-1.1-free": {},
+        "subq-savant-1.4-free": {}
       }
     },
     "openrouter": {
@@ -1399,6 +1412,105 @@ if [ ! -f "$CONFIG_DIR/opencode.jsonc" ]; then
   }
 }
 EOF
+fi
+
+# 11b. Install context-guard plugin + normalize opencode.jsonc
+# (auto-compaction + output-token cap + pre-flight trim for the smaller real
+#  free-model context window; absorbed from sagarxmodder/opencode-unlimited-termux)
+PLUGIN_DST="$CONFIG_DIR/plugins/opencode-context-guard.js"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+PLUGIN_SRC=""
+if [ -n "$SRC_DIR" ] && [ -f "$SRC_DIR/plugins/opencode-context-guard.js" ]; then
+    PLUGIN_SRC="$SRC_DIR/plugins/opencode-context-guard.js"
+fi
+if [ -n "$PLUGIN_SRC" ] && [ -f "$CONFIG_DIR/opencode.jsonc" ]; then
+    mkdir -p "$CONFIG_DIR/plugins"
+    cp "$PLUGIN_SRC" "$PLUGIN_DST"
+    cp "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.jsonc.bak.$(date +%s)" 2>/dev/null || true
+    echo "[*] Installing context-guard plugin..."
+    python3 - "$CONFIG_DIR/opencode.jsonc" "$PLUGIN_DST" <<'PY'
+import json, re, sys
+
+cfg_path, plugin_path = sys.argv[1], sys.argv[2]
+try:
+    raw = open(cfg_path, "r", encoding="utf-8").read()
+except OSError:
+    sys.exit(0)
+
+def strip_comments(text):
+    out, i, n = [], 0, len(text)
+    in_str = esc = False
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_str:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+            continue
+        if c == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            out.append("\n")
+            continue
+        if c == "/" and nxt == "*":
+            i += 2
+            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return re.sub(r",\s*([}\]])", r"\1", "".join(out))
+
+body = strip_comments(raw).strip()
+try:
+    cfg = json.loads(body) if body else {}
+except ValueError:
+    sys.stderr.write("  opencode.jsonc is not valid JSONC; leaving it alone\n")
+    sys.exit(0)
+
+cfg.setdefault("$schema", "https://opencode.ai/config.json")
+compaction = cfg.get("compaction") if isinstance(cfg.get("compaction"), dict) else {}
+compaction.update({"auto": True, "prune": True, "buffer": 4000, "keep": {"tokens": 2000}})
+cfg["compaction"] = compaction
+
+providers = cfg.get("provider") if isinstance(cfg.get("provider"), dict) else {}
+prov = providers.get("opencode-unlimited-proxy") if isinstance(providers.get("opencode-unlimited-proxy"), dict) else {}
+models = prov.get("models") if isinstance(prov.get("models"), dict) else {}
+for name in [
+    "deepseek-v4.1-flash-free", "big-pickle", "nemotron-3.5-lightning-free",
+    "nemotron-3.5-super-vl-free", "mimo-v2.6-flash-free", "flint-v1.1-free",
+    "hy4-flash-free", "iceman-free", "muse-ember-1.1-free", "subq-savant-1.4-free",
+]:
+    entry = models.get(name) if isinstance(models.get(name), dict) else {}
+    entry["limit"] = {"context": 60000, "output": 8000}
+    models[name] = entry
+prov["models"] = models
+providers["opencode-unlimited-proxy"] = prov
+cfg["provider"] = providers
+
+plugins = cfg.get("plugin") if isinstance(cfg.get("plugin"), list) else []
+if plugin_path not in plugins:
+    plugins.append(plugin_path)
+cfg["plugin"] = plugins
+
+open(cfg_path, "w", encoding="utf-8").write(json.dumps(cfg, indent=2) + "\n")
+print("  normalized " + cfg_path)
+PY
+    echo "[*] Context-guard plugin active."
+else
+    echo "[!] context-guard plugin source not found; config left unchanged."
 fi
 
 # 12. Update PATH in ~/.bashrc

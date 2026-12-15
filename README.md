@@ -38,7 +38,7 @@ Production-ready OpenCode CLI runtime environment for Android (Termux aarch64), 
   - **Mode 1 (Unlimited Free Proxy)**: Zero-config access to unlimited free models via local Cloudflare WARP egress pool. No API key required.
   - **Mode 2 (Dual Gateway)**: Runs both the Unlimited Proxy and the dedicated OpenRouter Bridge, allowing simultaneous usage of free models and frontier models (Claude 3.7 Sonnet, GPT-4o, DeepSeek R1/V3) with your own OpenRouter key.
 - **GLM 5.3 Reasoning Unlock**: Fixes an upstream OpenCode catalog whitelist bug via an automated 1:1 byte patch to `opencode-bin`, restoring full reasoning effort selection (`low`, `medium`, `high`, `max`) for `glm-5.3-flash-free`.
-- **WARP Pool Egress Scaling**: Configured with 6 Cloudflare WARP workers (`preload: 3`, `active: 3`, `standby: 3`) to prevent 429 rate limits under high concurrency.
+- **WARP Pool + Proxy Fallback**: Engine `v1.5.2` with WARP pool (4 exits, IPv4 stack) and automatic fallback to configured proxies on 429/IP block. Unique WARP exits depend on the carrier/Cloudflare NAT pool, so free-tier limits are not guaranteed unlimited.
 - **Integrated OpenRouter Autonomous Bridge**: Pure Python 3 standard library daemon with smart multi-egress probing (Wireproxy WARP -> Smart-Proxy -> Direct) and clean HTTP/1.1 SSE streaming.
 - **System Doctor & Self-Healing Diagnostics**: Built-in `opencode doctor` command that inspects binary architecture, daemon health, port availability, DNS latency, and configuration validity.
 
@@ -101,8 +101,8 @@ When run interactively without flags, OpenCode prompts you to choose your operat
 
   [1] Unlimited Proxy Mode (Default / 100% Free)
       • Runs standalone local proxy on 127.0.0.1:8080.
-      • Free unlimited models: DeepSeek V4.1 Flash, GLM 5.3 Flash,
-        Nemotron 3.5, Flint 40B, Big Pickle, Pulse.
+      • Free unlimited models: DeepSeek V4.1 Flash, Big Pickle,
+        Nemotron 3.5, Mimo V2.6, Muse Ember, SubQ Savant.
       • Zero API key required. WARP egress pool enabled.
 
   [2] Dual Gateway Mode (Unlimited Free + OpenRouter)
@@ -309,7 +309,7 @@ Example output:
 ~/.opencode-proxy/
 ├── bin/opencode2api   # Compiled ARM64 proxy engine
 ├── daemon_spawn.py    # Double-fork background spawner
-├── config.json        # Proxy configuration (WARP pool size 6)
+├── config.json        # Proxy configuration (WARP pool + proxy fallback)
 └── proxy.log          # Operational proxy logs
 
 ~/.config/opencode/

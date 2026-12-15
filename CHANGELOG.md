@@ -5,6 +5,27 @@ All notable changes to `opencode-termux-unlimited` will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.8] - 2026-12-15
+
+### Added
+- **Context-Guard Plugin (`plugins/opencode-context-guard.js`)**:
+  - Absorbed the context engine from `sagarxmodder/opencode-unlimited-termux` (`opencode-unlimited-lane`, MIT).
+  - Pre-flight message trim, output-token cap against the remaining budget, and force-compact + auto-resume when the provider returns a context-length error.
+  - WARP-recycle / model-failover logic intentionally omitted: the `opencode2api` gateway already rotates models and egress, so the guard only handles the context wall.
+- **Compaction + Limit Clamp in Generated `opencode.jsonc`**:
+  - Adds `compaction` (`auto`, `prune`, `buffer: 4000`, `keep: 2000`) and clamps every free model to `context: 60000 / output: 8000`, since the real free-tier window is smaller than the 200k advertised by models.dev.
+  - Installer copies the plugin into `~/.config/opencode/plugins/` and merges it into the existing config (backing the old file up) instead of overwriting.
+
+### Fixed
+- **Proxy Engine Upgrade (`opencode2api` v1.5.2)**:
+  - Updates pinned engine from `v1.4.6` to `v1.5.2` with SHA-256 verification. Includes free-tier 429 fixes (tool names, title requests, NBSP tool descriptions), safer WARP Retry-After pacing, and `warp.proxy_fallback`.
+- **WARP Stack & Pool Tuning**:
+  - Defaults to `stack: "ipv4"` when `warp.source_ipv6` is empty, avoiding dual-stack IPv6 trace timeouts on IPv4-only mobile carriers.
+  - Sets `pool_size: 4` to match the unique WARP exits usually obtainable on shared carrier NAT, and enables `proxy_fallback` with `max_anonymous_exits: 32` so configured proxies can extend anonymous rotation beyond WARP.
+  - Preserves existing `config.json` on re-install while updating WARP/performance fields instead of overwriting WebUI credentials and proxy settings.
+- **Proxy Manager Kill Hardening**:
+  - Uses an anchored binary path match instead of `pkill -f opencode2api`, preventing the manager from killing its own calling shell or unrelated commands.
+
 ## [2.0.7] - 2026-11-09
 
 ### Fixed
