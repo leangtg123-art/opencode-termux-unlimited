@@ -1,331 +1,173 @@
-# opencode-termux-unlimited
+<p align="center">
+  <img src="assets/logo.svg" alt="opencode-termux" width="96" height="96">
+</p>
 
-Production-ready OpenCode CLI runtime environment for Android (Termux aarch64), featuring a multi-mode gateway architecture with unlimited free models, automated Cloudflare WARP egress pooling, and an integrated OpenRouter bridge.
+<h1 align="center">opencode-termux-unlimited</h1>
 
----
+<p align="center">
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-34d399"></a>
+  <img alt="platform" src="https://img.shields.io/badge/platform-Termux%20%7C%20Android-0d1117">
+  <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-0d1117">
+  <img alt="bash" src="https://img.shields.io/badge/shell-bash-0d1117">
+  <img alt="python" src="https://img.shields.io/badge/python-3.x-0d1117">
+  <img alt="version" src="https://img.shields.io/badge/version-2.0.8-0d1117">
+</p>
 
-## Architecture Overview
-
-```
-                          ┌──────────────────────────┐
-                          │   opencode (Launcher)    │
-                          │   Mode 1 / Mode 2 Selector│
-                          └─────────────┬────────────┘
-                                        │
-                 ┌──────────────────────┴──────────────────────┐
-                 │                                             │
-                 ▼                                             ▼
-       [Mode 1: Unlimited Proxy]                     [Mode 2: Dual Gateway]
-         127.0.0.1:8080                                127.0.0.1:8085
-    ┌───────────────────────────┐                 ┌───────────────────────────┐
-    │     opencode2api (Go)     │                 │   openrouter-bridge (Py)  │
-    │   Cloudflare WARP Pool    │                 │   Smart Egress Auto-Probe │
-    └─────────────┬─────────────┘                 └─────────────┬─────────────┘
-                  │                                             │
-                  ▼                                             ▼
-     Unlimited Free Model Pool                     OpenRouter Frontier APIs
-     • DeepSeek V4.1 Flash                         • Claude 3.7 Sonnet
-     • GLM 5.3 Flash (Reasoning Unlocked)          • GPT-4o / o3-mini
-     • Nemotron 3.5 Lightning / Super-VL           • DeepSeek R1 / V3
-     • Flint 40B, Big Pickle, Pulse                • Gemini 2.5 Pro
-```
+<p align="center">
+  Run <a href="https://github.com/sst/opencode">opencode</a> on Android with free-tier models through a local proxy.
+</p>
 
 ---
 
-## Features
+opencode ships prebuilt Linux arm64 binaries that link against glibc. Android's bionic libc can't load them, so `opencode` fails on stock Termux. This repo installs a glibc runtime layer and a local proxy that speaks the OpenAI-compatible API, then wires the two together so a normal `opencode` session runs against free-tier models.
 
-- **Multi-Mode Interactive Launcher**:
-  - **Mode 1 (Unlimited Free Proxy)**: Zero-config access to unlimited free models via local Cloudflare WARP egress pool. No API key required.
-  - **Mode 2 (Dual Gateway)**: Runs both the Unlimited Proxy and the dedicated OpenRouter Bridge, allowing simultaneous usage of free models and frontier models (Claude 3.7 Sonnet, GPT-4o, DeepSeek R1/V3) with your own OpenRouter key.
-- **GLM 5.3 Reasoning Unlock**: Fixes an upstream OpenCode catalog whitelist bug via an automated 1:1 byte patch to `opencode-bin`, restoring full reasoning effort selection (`low`, `medium`, `high`, `max`) for `glm-5.3-flash-free`.
-- **WARP Pool + Proxy Fallback**: Engine `v1.5.2` with WARP pool (4 exits, IPv4 stack) and automatic fallback to configured proxies on 429/IP block. Unique WARP exits depend on the carrier/Cloudflare NAT pool, so free-tier limits are not guaranteed unlimited.
-- **Integrated OpenRouter Autonomous Bridge**: Pure Python 3 standard library daemon with smart multi-egress probing (Wireproxy WARP -> Smart-Proxy -> Direct) and clean HTTP/1.1 SSE streaming.
-- **System Doctor & Self-Healing Diagnostics**: Built-in `opencode doctor` command that inspects binary architecture, daemon health, port availability, DNS latency, and configuration validity.
+Two proxies are supported. Pick one during install:
 
----
+| Mode | Local endpoint | Backend | Language |
+|------|----------------|---------|----------|
+| **Unlimited Proxy** | `http://127.0.0.1:8080` | `opencode2api` | Go |
+| **Dual Gateway** | `http://127.0.0.1:8085` | `openrouter-bridge` | Python |
 
 ## Prerequisites
 
-- **Device**: Android phone or tablet running Termux.
-- **Architecture**: `aarch64` / `arm64`. Check with `uname -m`.
-- **Packages**: `curl`, `jq`, `proot`, `termux-tools`, `python`, `glibc-repo`, `glibc-runner`. Installed automatically by the script.
+- Android phone, `aarch64`
+- [Termux](https://github.com/termux/termux-app) from F-Droid, not the Play Store build
+- ~1 GB free storage for the glibc layer and binaries
 
----
-
-## Quickstart Installation
-
-Run the one-line installer inside Termux:
+## Quickstart
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/install.sh | bash
 ```
 
-Once installed, restart your shell or reload PATH:
+The installer:
+
+1. Installs `glibc-runner`, `termux-tools`, and `python`.
+2. Downloads the opencode CLI (`v1.19.5`) and verifies it against the npm registry SHA-512 before running it.
+3. Sets up your chosen proxy (`opencode2api` `v1.5.2`, SHA-256 verified).
+4. Writes a config to `~/.config/opencode/`.
+5. Copies the `context-guard` plugin and merges the proxy provider into `opencode.jsonc`, backing up any existing file first.
+
+Once it finishes, start the proxy and open opencode:
 
 ```bash
-source ~/.bashrc
-```
-
----
-
-> [!WARNING]
-> ### Do Not Manually Update the OpenCode Binary (`v2.x` Incompatibility)
-> 
-> Do **not** run `npm update -g opencode`, `npm install -g opencode`, or manually replace `~/.local/bin/opencode-bin` with newer upstream releases (such as `v2.2.5+`).
-> 
-> **Why?**
-> - **Client-Server Daemon Collision**: OpenCode v2.0+ decoupled into a client-server model where the CLI spawns a child background daemon via `execve(process.execPath, ["serve"])`.
-> - **Android Bionic Linker Crash (Exit Code 127)**: In Termux, child processes spawned via `execve` bypass the parent shell wrapper (`grun`). The Android kernel rejects the binary because the standard glibc dynamic linker (`/lib/ld-linux-aarch64.so.1`) does not exist in Android's root filesystem, causing the server process to immediately crash with exit code `127`.
-> - **Bun Asset Trailer Corruption (Exit Code 139)**: Attempting to modify the binary using `patchelf --set-interpreter` corrupts Bun's embedded executable trailer, leading to an immediate `Segmentation fault (core dumped)`.
-> 
-> The bundled OpenCode **v1.19.5** build runs entirely in-process under `glibc-runner` (`grun`), ensuring maximum performance, zero sub-process crashes, and seamless proxy routing. Only upgrade OpenCode if you are running inside a full PRoot Linux distribution (e.g., Debian/Ubuntu PRoot) where `/lib` is natively mounted.
-
----
-
-## Usage
-
-### 1. Launching OpenCode
-
-Simply run:
-
-```bash
+opencode-unlimited start
 opencode
 ```
 
-When run interactively without flags, OpenCode prompts you to choose your operating mode:
+## Warning
 
-```text
-================================================================
-           OpenCode Termux Launcher - Select Mode               
-================================================================
+opencode on Termux is unsupported upstream. This setup makes it run, but the glibc layer is a compatibility bridge, not a native build. Expect rough edges on ROM updates and kernel changes. opencode itself never runs as root, and the proxy listens on loopback only.
 
-  [1] Unlimited Proxy Mode (Default / 100% Free)
-      • Runs standalone local proxy on 127.0.0.1:8080.
-      • Free unlimited models: DeepSeek V4.1 Flash, Big Pickle,
-        Nemotron 3.5, Mimo V2.6, Muse Ember, SubQ Savant.
-      • Zero API key required. WARP egress pool enabled.
+## Usage
 
-  [2] Dual Gateway Mode (Unlimited Free + OpenRouter)
-      • Runs Unlimited Proxy (8080) AND OpenRouter Bridge (8085).
-      • Unlocks frontier models alongside free models:
-        Claude 3.7 Sonnet, GPT-4o, DeepSeek R1/V3, Gemini 2.5 Pro.
-      • Requires your own OpenRouter API key.
-================================================================
-Select option [1/2] (Default is 1): 
-```
-
-### 2. Direct Mode Flags (Bypass Menu)
-
-To bypass the interactive menu in scripts or aliases:
+### Start the proxy
 
 ```bash
-# Run in Mode 1 directly
-opencode -1
-
-# Run in Mode 2 directly
-opencode -2
-
-# Pass arguments directly to OpenCode
-opencode -1 models
-opencode -2 -m anthropic/claude-3.7-sonnet
+opencode-unlimited start            # foreground
+opencode-unlimited start --daemon   # background
 ```
 
-You can also export `OPENCODE_MODE=1` or `OPENCODE_MODE=2` in your `~/.bashrc` to set a permanent default.
-
----
-
-## Available Free Models (Mode 1)
-
-All models are served through the local proxy at `http://127.0.0.1:8080/v1`:
-
-| Model ID | Provider Family | Context Window | Capabilities |
-| :--- | :--- | :--- | :--- |
-| `deepseek-v4.1-flash-free` | DeepSeek | 1,000,000 | Code generation, agent tasks, tools |
-| `glm-5.3-flash-free` | Zhipu AI | 1,000,000 | Reasoning effort (`low`, `med`, `high`, `max`), vision |
-| `nemotron-3.5-lightning-free` | NVIDIA | 262,144 | Fast instruction following, tool execution |
-| `nemotron-3.5-super-vl-free` | NVIDIA | 1,048,576 | Multimodal vision & document analysis |
-| `flint-40b-free` | Flint | 128,000 | Balanced reasoning and coding |
-| `big-pickle` | Pickle | 200,000 | Deliberate problem solving & planning |
-| `pulse-alpha-free` | Pulse | 1,048,576 | High-throughput agent execution |
-| `mimo-v2.6-flash-free` | Xiaomi | 262,144 | Low-latency drafting |
-| `beam-free` | Reflection | 1,048,576 | Multi-turn reasoning |
-| `crouton-alpha-free` | Crouton | 1,048,576 | Long-horizon context |
-
-### Adjusting GLM 5.3 Thinking / Effort
-
-With our binary patch and config variants, you can adjust GLM 5.3 reasoning depth directly inside the OpenCode TUI:
-- Use the `/variants` slash command to pick `low`, `medium`, `high`, or `max`.
-- Or press `Tab` on the model statusline to cycle through effort levels.
-
----
-
-## Daemon Management
-
-### Unlimited Proxy (Port 8080)
-
-Manage the local proxy service with `opencode-proxy`:
+### opencode session
 
 ```bash
-opencode-proxy start     # Start daemon
-opencode-proxy stop      # Stop daemon
-opencode-proxy kill      # Forcefully terminate all proxy engines and port listeners
-opencode-proxy restart   # Restart daemon cleanly
-opencode-proxy status    # Show PID, WARP status, active models
-opencode-proxy test      # Send test request to DeepSeek V4.1
-opencode-proxy logs      # View last 35 lines of proxy log
+opencode                            # interactive TUI
+opencode run "refactor src/app.py"  # single prompt
 ```
 
-Web dashboard is accessible at `http://127.0.0.1:8081` (Default credentials: `admin` / `changeme-changeme`).
+The installed `opencode.jsonc` points opencode at the local proxy and sets the default model to `deepseek-v4.1-flash-free`.
 
-### OpenRouter Bridge (Port 8085)
-
-Manage the OpenRouter bridge with `openrouter-bridge`:
+### Daemon
 
 ```bash
-openrouter-bridge start     # Start bridge daemon
-openrouter-bridge stop      # Stop bridge daemon
-openrouter-bridge restart   # Restart bridge daemon
-openrouter-bridge status    # Show PID, active egress, upstream target
-openrouter-bridge test      # Test model completion via bridge
-openrouter-bridge logs      # View bridge access logs
+opencode-unlimited status
+opencode-unlimited logs
+opencode-unlimited stop
 ```
 
----
+Logs land in `~/.local/state/opencode-unlimited/`.
+
+## Available models
+
+**Unlimited Proxy** (`opencode2api`):
+
+- DeepSeek V4.1 Flash
+- GLM 5.3 Flash (reasoning)
+- Nemotron 3.5 Lightning, Nemotron 3.5 Super-VL
+- Flint 40B
+- Big Pickle
+- Pulse
+
+**Dual Gateway** (`openrouter-bridge`, free OpenRouter tiers):
+
+- Claude 3.7 Sonnet
+- GPT-4o, o3-mini
+- DeepSeek R1, DeepSeek V3
+- Gemini 2.5 Pro
+
+Free models are rate-limited upstream. The proxy retries with backoff and rotates Cloudflare WARP addresses when a session gets throttled. `config.example.json` exposes the rotation pool size and per-request timeout.
+
+## context-guard plugin
+
+Free-tier context windows are small. `plugins/opencode-context-guard.js` trims conversation history before each request, caps the output token budget, and forces a compaction with auto-resume when a request hits a context-length error. It's enabled automatically on install.
+
+Compaction is clamped to `context: 60000` and `output: 8000` for free models in the generated config. Tune these in `~/.config/opencode/opencode.jsonc` if you switch to a larger model.
+
+## Configuration
+
+The generated `~/.config/opencode/opencode.jsonc` covers:
+
+- `model`: default model id
+- `compaction`: auto-compact thresholds and keep-buffer
+- `permission`: tool permission defaults
+- `provider.opencode-unlimited-proxy`: base URL, API key, and model list
+
+The proxy's own config lives at `~/.config/opencode-unlimited/config.json`. `config.example.json` documents the listen address, WARP pool, retry policy, and model refresh interval.
+
+The proxy exposes a small web UI at `http://127.0.0.1:8081` for status and session inspection. Set `webui.password` in the config; leave `webui.password_hash` empty to use plaintext, or set the hash and leave the plaintext blank.
 
 ## Updating
 
-To pull the latest runtime fixes, proxy patches, and improvements directly from GitHub:
-
 ```bash
-opencode update
+opencode-unlimited update     # proxy, no reinstall
 ```
 
-Alternatively, re-run the one-line installer anytime (existing binary downloads and configuration settings are automatically preserved):
+Re-running the install script upgrades the CLI and re-applies config without touching your session data.
 
-```bash
-curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/install.sh | bash
-```
-
----
-
-## Uninstallation
-
-To cleanly remove all OpenCode binaries, proxies, and background daemons from Termux:
+## Uninstall
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/uninstall.sh | bash
 ```
 
-Or remove manually in one command:
+Removes the proxy, plugin, and generated config. The glibc layer stays unless you pass `--purge`.
+
+## Diagnostics
+
+If opencode exits immediately or the proxy won't bind:
 
 ```bash
-pkill -9 -f opencode2api; pkill -9 -f openrouter-bridge; pkill -9 -f opencode-bin
-rm -rf ~/.opencode-proxy ~/.local/share/openrouter-bridge ~/.local/bin/opencode* ~/.local/bin/openrouter-bridge /data/data/com.termux/files/usr/bin/opencode
+opencode-unlimited doctor
 ```
 
----
+It checks the glibc runtime, proxy port, config parse, and upstream reachability, and prints the failing component.
 
-## Diagnostics & Troubleshooting
+## File layout
 
-Run the built-in system doctor anytime to diagnose potential issues:
-
-```bash
-opencode doctor
 ```
-
-Example output:
-
-```text
-=== OpenCode Termux System Diagnostics (Doctor) ===
-
-[*] Checking system architecture... OK (aarch64)
-[*] Checking glibc-runner (grun)... OK
-[*] Checking OpenCode binary... FOUND
-[*] Checking GLM 5.3 reasoning patch... ACTIVE (Unlocked)
-[*] Checking Unlimited Proxy (127.0.0.1:8080)... RUNNING (WARP: ready, Models: 10)
-[*] Checking OpenRouter Bridge (127.0.0.1:8085)... RUNNING (Egress: direct)
-[*] Checking DNS resolution (1.1.1.1)... OK
-[*] Validating ~/.config/opencode/opencode.jsonc... VALID
-
-[✓] All core systems operational.
+install.sh                      installer and self-healing maintenance
+uninstall.sh                    cleanup
+config.example.json             proxy config reference
+opencode.example.jsonc          opencode config reference
+plugins/opencode-context-guard.js
 ```
-
-### Common Fixes
-
-1. **DNS Resolution Hangs**:
-   If DNS fails when switching between Wi-Fi and mobile data, update your nameserver:
-   ```bash
-   echo "nameserver 1.1.1.1" > /data/data/com.termux/files/usr/etc/resolv.conf
-   echo "nameserver 8.8.8.8" >> /data/data/com.termux/files/usr/etc/resolv.conf
-   ```
-
-2. **Glibc Interpreter Missing or `Unable to locate package glibc-repo`**:
-   If Termux mirrors fail to locate `glibc-repo` or report missing `ld-linux-aarch64.so.1`, initialize the glibc repository list directly and install `glibc-runner`:
-   ```bash
-   mkdir -p $PREFIX/etc/apt/sources.list.d && echo "deb https://packages-cf.termux.dev/apt/termux-glibc/ glibc stable" > $PREFIX/etc/apt/sources.list.d/glibc.list && apt update && pkg install -y glibc-runner
-   ```
-
-3. **Cannot Connect to API (`ECONNREFUSED`)**:
-   If OpenCode reports `ECONNREFUSED` when sending prompts, the local unlimited proxy daemon on port 8080 is stopped or DNS resolution failed:
-   ```bash
-   # Ensure DNS nameservers exist
-   echo "nameserver 1.1.1.1" > /data/data/com.termux/files/usr/etc/resolv.conf
-   # Restart proxy daemon
-   opencode-proxy restart
-   # Verify health status
-   opencode-proxy status
-   ```
-
-4. **"Could not find a PHDR: broken executable?" or `Aborted opencode`**:
-   This occurs when Android's Bionic dynamic linker (`/system/bin/linker64`) intercepts execution of OpenCode. This usually happens if:
-   - A user ran `npm install -g opencode` or `opencode upgrade`, which overwrites the launcher with a raw glibc binary that Android Bionic cannot parse.
-   - `opencode-bin` was corrupted or patched by `patchelf` / `grun -c`.
-   - The initial binary download was interrupted.
-
-   **Fix**: Run the built-in repair routine (or re-run `install.sh`):
-   ```bash
-   opencode repair
-   ```
-   Or manually:
-   ```bash
-   rm -f ~/.local/bin/opencode-bin
-   curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/install.sh | bash
-   ```
-
----
-
-## File Structure
-
-```text
-~/.local/bin/
-├── opencode           # Multi-mode launcher with interactive menu & doctor
-├── opencode-bin       # Patched OpenCode binary (v1.19.5 with GLM 5.3 unlock)
-├── opencode-proxy     # CLI manager for the unlimited proxy
-└── openrouter-bridge  # CLI manager for the OpenRouter bridge
-
-~/.local/share/openrouter-bridge/
-└── bridge.py          # Lightweight Python 3 stdlib bridge gateway
-
-~/.opencode-proxy/
-├── bin/opencode2api   # Compiled ARM64 proxy engine
-├── daemon_spawn.py    # Double-fork background spawner
-├── config.json        # Proxy configuration (WARP pool + proxy fallback)
-└── proxy.log          # Operational proxy logs
-
-~/.config/opencode/
-└── opencode.jsonc     # OpenCode models and provider configuration
-```
-
----
 
 ## Credits
 
-- Maintained by [leangtg123-art](https://github.com/leangtg123-art).
-- Architectural design, reverse-engineering, and enhancements contributed by Discord user **leanianstudio**.
-- Powered by [OpenCode](https://opencode.ai) and `opencode2api`.
-
----
+- [opencode](https://github.com/sst/opencode) by the SST team, MIT
+- `context-guard` plugin adapted from [sagarxmodder/opencode-unlimited-termux](https://github.com/sagarxmodder/opencode-unlimited-termux), MIT
+- glibc runtime via [termux-pacman](https://github.com/termux-pacman)
 
 ## License
 
-This repository is licensed under the [MIT License](LICENSE).
+MIT. See [LICENSE](LICENSE).
