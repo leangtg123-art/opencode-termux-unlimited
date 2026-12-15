@@ -7,12 +7,28 @@ set -e
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
 echo -e "${CYAN}${BOLD}=== OpenCode Termux Unlimited Installer ===${NC}"
+
+# 0. Environment guard: this installer targets native Termux, never proot/chroot/Ubuntu.
+# Running it elsewhere leaves $PREFIX empty and corrupts the host apt config (the classic
+# "Unable to locate package glibc-runner" / "pkg: command not found" failure).
+if [ -z "$PREFIX" ] || [ ! -d "$PREFIX" ] || ! printf '%s' "$PREFIX" | grep -q 'com.termux'; then
+    echo -e "${RED}[!] Error: This installer must run inside the Termux app, not proot/chroot/Ubuntu.${NC}"
+    echo -e "${RED}    \$PREFIX is '${PREFIX:-<unset>}'. Open Termux directly and re-run the installer.${NC}"
+    exit 1
+fi
+
+if ! command -v pkg >/dev/null 2>&1; then
+    echo -e "${RED}[!] Error: 'pkg' not found. You are not in Termux (likely a proot/chroot shell).${NC}"
+    echo -e "${RED}    Exit the container, open the Termux app, and re-run the installer.${NC}"
+    exit 1
+fi
 
 ARCH=$(uname -m)
 if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
@@ -902,7 +918,28 @@ fi
 if [ "$BIN_VALID" != "true" ]; then
     echo "[*] Downloading OpenCode CLI binary (v1.19.5)..."
     TMP_CLI="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-cli.tgz"
-    curl -fL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.5.tgz" -o "$TMP_CLI"
+    META_CLI="${TMP_CLI}.meta.json"
+    curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/1.19.5" -o "$META_CLI"
+    TARBALL=$(jq -r '.dist.tarball // empty' "$META_CLI")
+    INTEGRITY=$(jq -r '.dist.integrity // empty' "$META_CLI")
+    rm -f "$META_CLI"
+    if [ -z "$TARBALL" ] || [ -z "$INTEGRITY" ]; then
+        echo -e "${RED}[!] Error: failed to resolve tarball metadata from npm.${NC}"
+        exit 1
+    fi
+    case "$INTEGRITY" in
+        sha512-*) ;;
+        *) echo -e "${RED}[!] Error: unexpected integrity format from npm.${NC}"; exit 1 ;;
+    esac
+    EXPECTED=$(printf '%s' "${INTEGRITY#sha512-}" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    curl -fL --retry 3 --retry-delay 2 "$TARBALL" -o "$TMP_CLI"
+    ACTUAL=$(sha512sum "$TMP_CLI" | awk '{print $1}')
+    if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+        echo -e "${RED}[!] Error: CLI tarball integrity check failed.${NC}"
+        rm -f "$TMP_CLI"
+        exit 1
+    fi
+    echo -e "${GREEN}[+] CLI tarball sha512 verified.${NC}"
     tar -zxvf "$TMP_CLI" -C "$LOCAL_BIN" --strip-components=2 package/bin/opencode
     mv "$LOCAL_BIN/opencode" "$LOCAL_BIN/opencode-bin"
     chmod +x "$LOCAL_BIN/opencode-bin"
@@ -1330,7 +1367,28 @@ if ! "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
     echo -e "${YELLOW}[!] OpenCode binary is missing or corrupted (PHDR error). Running auto-recovery...${NC}"
     rm -f "$OPENCODE_BIN"
     TMP_CLI="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-cli.tgz"
-    curl -fL --retry 3 "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.5.tgz" -o "$TMP_CLI"
+    META_CLI="${TMP_CLI}.meta.json"
+    curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/1.19.5" -o "$META_CLI"
+    TARBALL=$(jq -r '.dist.tarball // empty' "$META_CLI")
+    INTEGRITY=$(jq -r '.dist.integrity // empty' "$META_CLI")
+    rm -f "$META_CLI"
+    if [ -z "$TARBALL" ] || [ -z "$INTEGRITY" ]; then
+        echo -e "${RED}[!] Error: failed to resolve tarball metadata from npm.${NC}"
+        exit 1
+    fi
+    case "$INTEGRITY" in
+        sha512-*) ;;
+        *) echo -e "${RED}[!] Error: unexpected integrity format from npm.${NC}"; exit 1 ;;
+    esac
+    EXPECTED=$(printf '%s' "${INTEGRITY#sha512-}" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    curl -fL --retry 3 --retry-delay 2 "$TARBALL" -o "$TMP_CLI"
+    ACTUAL=$(sha512sum "$TMP_CLI" | awk '{print $1}')
+    if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+        echo -e "${RED}[!] Error: CLI tarball integrity check failed.${NC}"
+        rm -f "$TMP_CLI"
+        exit 1
+    fi
+    echo -e "${GREEN}[+] CLI tarball sha512 verified.${NC}"
     tar -zxvf "$TMP_CLI" -C "$LOCAL_BIN" --strip-components=2 package/bin/opencode
     mv "$LOCAL_BIN/opencode" "$OPENCODE_BIN"
     chmod +x "$OPENCODE_BIN"
