@@ -3,10 +3,8 @@
   "autoupdate": false,
   "model": "opencode-unlimited-proxy/deepseek-v4.1-flash-free",
   "compaction": {
-    "auto": true,
-    "prune": true,
-    "buffer": 4000,
-    "keep": { "tokens": 2000 }
+    "auto": false,
+    "prune": false
   },
   "permission": {
     "*": "allow",
@@ -56,8 +54,5 @@
         "meta-llama/llama-3.3-70b-instruct": {}
       }
     }
-  },
-  "plugin": [
-    "/data/data/com.termux/files/home/.config/opencode/plugins/opencode-context-guard.js"
-  ]
+  }
 }
