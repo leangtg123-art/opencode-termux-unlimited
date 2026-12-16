@@ -203,8 +203,8 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
   "warp": {
     "enabled": true,
     "proxy_fallback": true,
-    "pool_size": 4,
-    "stack": "ipv4",
+    "pool_size": 8,
+    "stack": "ipv6",
     "source_ipv6": ""
   },
   "proxies": [
@@ -253,9 +253,12 @@ EOF
 else
     TMP_CFG=$(mktemp)
     jq '
-      .warp = ((.warp // {}) + {"enabled": true, "proxy_fallback": true, "pool_size": 4})
-      | .warp.stack = (if ((.warp.source_ipv6 // "") != "") then "ipv6" else "ipv4" end)
+      .warp = ((.warp // {}) + {"enabled": true, "proxy_fallback": true, "pool_size": 8})
+      | .warp.stack = "ipv6"
       | .performance = ((.performance // {}) + {"max_anonymous_exits": 32})
+      | .retry = ((.retry // {}) + {"max_attempts": 6, "timeout_seconds": 180})
+      | .models = ((.models // {}) + {"free_only": true})
+      | del(.rotation)
     ' "$INSTALL_DIR/config.json" > "$TMP_CFG" && mv "$TMP_CFG" "$INSTALL_DIR/config.json" || rm -f "$TMP_CFG"
 fi
 
