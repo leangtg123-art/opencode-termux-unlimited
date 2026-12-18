@@ -1024,8 +1024,18 @@ GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
 if [ -x "$GLIBC_LD" ]; then
     GRUN="$GLIBC_LD"
 else
-    GRUN="/data/data/com.termux/files/usr/bin/grun"
+    GRUN="$PREFIX/bin/grun"
 fi
+
+glibc_runtime_ok() {
+    local ld="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+    local libc="$PREFIX/glibc/lib/libc.so.6"
+    [ -x "$ld" ] || return 1
+    [ -f "$libc" ] || return 1
+    [ "$(od -An -tx1 -N4 "$libc" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
+    "$ld" --version >/dev/null 2>&1 || return 1
+    return 0
+}
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -1053,6 +1063,14 @@ run_doctor() {
         echo -e "${GREEN}OK${NC}"
     else
         echo -e "${RED}MISSING (Fix: echo 'deb [trusted=yes] https://packages-cf.termux.dev/apt/termux-glibc/ glibc stable' > \$PREFIX/etc/apt/sources.list.d/glibc.list && apt update && pkg install -y glibc-runner ca-certificates-glibc)${NC}"
+        issues=$((issues + 1))
+    fi
+
+    echo -n "[*] Checking glibc runtime integrity... "
+    if glibc_runtime_ok; then
+        echo -e "${GREEN}OK${NC}"
+    else
+        echo -e "${RED}FAIL (Run: opencode repair)${NC}"
         issues=$((issues + 1))
     fi
 
@@ -1401,6 +1419,23 @@ export SSL_CERT_FILE="$PREFIX/etc/tls/cert.pem"
 export SSL_CERT_DIR="$PREFIX/etc/ssl/certs"
 export OPENCODE_DISABLE_AUTOUPDATE=true
 repair_opencode_db
+
+# Self-heal corrupted/mixed glibc runtime before blaming the OpenCode binary
+if ! glibc_runtime_ok; then
+    echo -e "${YELLOW}[!] glibc runtime is corrupted (invalid libc.so.6 or loader). Reinstalling glibc packages...${NC}"
+    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+    apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+    if [ -x "$GLIBC_LD" ]; then GRUN="$GLIBC_LD"; else GRUN="$PREFIX/bin/grun"; fi
+    if ! glibc_runtime_ok; then
+        echo -e "${RED}[!] Error: glibc runtime still invalid after reinstall.${NC}"
+        echo -e "${YELLOW}Try: pkg uninstall -y glibc glibc-runner && pkg install -y glibc glibc-runner ca-certificates-glibc${NC}"
+        echo -e "${YELLOW}Or use the proot fallback:${NC}"
+        echo "  curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/install.sh | bash"
+        exit 1
+    fi
+    echo -e "${GREEN}[+] glibc runtime repaired.${NC}"
+fi
 
 # Preflight check before exec to auto-heal corrupted binaries
 if ! "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
