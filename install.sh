@@ -907,10 +907,18 @@ EOF
 chmod 600 "$BRIDGE_CONFIG_DIR/config.json"
 
 # 9. Download OpenCode CLI (v1.19.5 - Optimized monolithic build for Termux glibc-runner)
+# Invoke the glibc loader by absolute path: grun resolves "ld.so" via PATH and on some
+# devices that falls through to Android's bionic linker ("Could not find a PHDR").
+GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+if [ -x "$GLIBC_LD" ]; then
+    OC_RUN=("$GLIBC_LD")
+else
+    OC_RUN=("$PREFIX/bin/grun")
+fi
 BIN_VALID=false
 if [ -f "$LOCAL_BIN/opencode-bin" ]; then
     BIN_SIZE=$(wc -c < "$LOCAL_BIN/opencode-bin" 2>/dev/null || echo 0)
-    if [ "$BIN_SIZE" -gt 50000000 ] && "$PREFIX/bin/grun" "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
+    if [ "$BIN_SIZE" -gt 50000000 ] && "${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
         BIN_VALID=true
     else
         echo -e "${YELLOW}[!] Existing opencode-bin is corrupted or incomplete (${BIN_SIZE} bytes). Re-downloading clean build...${NC}"
@@ -949,8 +957,10 @@ if [ "$BIN_VALID" != "true" ]; then
     rm -f "$TMP_CLI"
 
     # Preflight verification after download
-    if ! "$PREFIX/bin/grun" "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
-        echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution under grun.${NC}"
+    if ! VER_OUT=$("${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+        echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution under glibc loader.${NC}"
+        echo "$VER_OUT" | tail -n 5
+        exit 1
     else
         echo -e "${GREEN}[+] OpenCode CLI binary verified and operational.${NC}"
     fi
@@ -989,7 +999,12 @@ OPENROUTER_CONFIG="$HOME/.config/openrouter-bridge/config.json"
 BRIDGE_CLI="$HOME/.local/bin/openrouter-bridge"
 PROXY_CLI="$HOME/.local/bin/opencode-proxy"
 OPENCODE_BIN="$HOME/.local/bin/opencode-bin"
-GRUN="/data/data/com.termux/files/usr/bin/grun"
+GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+if [ -x "$GLIBC_LD" ]; then
+    GRUN="$GLIBC_LD"
+else
+    GRUN="/data/data/com.termux/files/usr/bin/grun"
+fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
