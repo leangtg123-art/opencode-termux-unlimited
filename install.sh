@@ -76,7 +76,17 @@ deb [trusted=yes] https://packages.termux.dev/apt/termux-glibc/ glibc stable
 EOF
 fi
 
-if ! command -v grun >/dev/null 2>&1 || [ ! -f "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ] || ! dpkg -s ca-certificates-glibc >/dev/null 2>&1; then
+glibc_runtime_ok() {
+    local ld="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+    local libc="$PREFIX/glibc/lib/libc.so.6"
+    [ -x "$ld" ] || return 1
+    [ -f "$libc" ] || return 1
+    [ "$(od -An -tx1 -N4 "$libc" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
+    "$ld" --version >/dev/null 2>&1 || return 1
+    return 0
+}
+
+if ! command -v grun >/dev/null 2>&1 || [ ! -f "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ] || ! dpkg -s ca-certificates-glibc >/dev/null 2>&1 || ! glibc_runtime_ok; then
     echo "[*] Refreshing package indexes..."
     apt-get update -y --allow-insecure-repositories -o Acquire::Retries=3 || pkg update -y || true
 
@@ -84,10 +94,21 @@ if ! command -v grun >/dev/null 2>&1 || [ ! -f "$PREFIX/glibc/lib/ld-linux-aarch
     pkg install -y glibc-runner ca-certificates-glibc 2>/dev/null || \
     apt-get install -y --allow-unauthenticated --no-install-recommends glibc-repo glibc-runner ca-certificates-glibc || true
 
+    if ! glibc_runtime_ok || [ ! -x "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ]; then
+        echo "[*] glibc runtime integrity check failed; forcing clean reinstall of glibc packages..."
+        pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+        apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc || true
+    fi
+
     if ! command -v grun >/dev/null 2>&1; then
         echo -e "${RED}[!] Error: Failed to setup glibc-runner automatically.${NC}"
         echo -e "${YELLOW}Please run manually:${NC}"
         echo "  mkdir -p \$PREFIX/etc/apt/sources.list.d && echo 'deb [trusted=yes] https://packages-cf.termux.dev/apt/termux-glibc/ glibc stable' > \$PREFIX/etc/apt/sources.list.d/glibc.list && apt update && pkg install -y glibc-runner ca-certificates-glibc"
+        exit 1
+    fi
+    if ! glibc_runtime_ok; then
+        echo -e "${RED}[!] Error: glibc runtime is still invalid after reinstall (ld.so or libc.so.6 broken).${NC}"
+        echo -e "${YELLOW}Try: pkg uninstall -y glibc glibc-runner && pkg install -y glibc glibc-runner ca-certificates-glibc${NC}"
         exit 1
     fi
     echo -e "${GREEN}[+] glibc runtime and SSL certificates successfully configured.${NC}"
@@ -1283,6 +1304,7 @@ fi
 if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     echo -e "${CYAN}[*] Starting deep self-healing repair of OpenCode binary & glibc runtime...${NC}"
     rm -f "$OPENCODE_BIN"
+    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
     pkg install -y glibc-runner ca-certificates-glibc 2>/dev/null || true
     curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/install.sh | bash
     exit 0
