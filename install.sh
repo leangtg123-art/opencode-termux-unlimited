@@ -77,13 +77,35 @@ EOF
 fi
 
 glibc_runtime_ok() {
-    local ld="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
-    local libc="$PREFIX/glibc/lib/libc.so.6"
+    local libdir="$PREFIX/glibc/lib"
+    local ld="$libdir/ld-linux-aarch64.so.1"
+    local libc="$libdir/libc.so.6"
+    local p lib
     [ -x "$ld" ] || return 1
-    [ -f "$libc" ] || return 1
-    [ "$(od -An -tx1 -N4 "$libc" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
-    "$ld" --version >/dev/null 2>&1 || return 1
+    for lib in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0; do
+        p="$libdir/$lib"
+        [ -f "$p" ] || return 1
+        [ "$(od -An -tx1 -N4 "$p" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
+    done
+    # ld.so --version does not map libc. Execute libc.so.6 through the loader to
+    # catch mixed/broken packages ("libc.so: invalid ELF header").
+    "$ld" "$libc" >/dev/null 2>&1 || return 1
     return 0
+}
+
+repair_glibc_runtime() {
+    echo "[*] Reinstalling glibc packages..."
+    apt-get update -y --allow-insecure-repositories >/dev/null 2>&1 || true
+    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+    apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    if ! glibc_runtime_ok; then
+        echo "[*] Standard reinstall did not heal glibc; performing clean reinstall..."
+        pkg uninstall -y glibc 2>/dev/null || \
+        apt-get remove -y glibc 2>/dev/null || true
+        pkg install -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+        apt-get install -y --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    fi
+    glibc_runtime_ok
 }
 
 if ! command -v grun >/dev/null 2>&1 || [ ! -f "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ] || ! dpkg -s ca-certificates-glibc >/dev/null 2>&1 || ! glibc_runtime_ok; then
@@ -95,9 +117,8 @@ if ! command -v grun >/dev/null 2>&1 || [ ! -f "$PREFIX/glibc/lib/ld-linux-aarch
     apt-get install -y --allow-unauthenticated --no-install-recommends glibc-repo glibc-runner ca-certificates-glibc || true
 
     if ! glibc_runtime_ok || [ ! -x "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" ]; then
-        echo "[*] glibc runtime integrity check failed; forcing clean reinstall of glibc packages..."
-        pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
-        apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc || true
+        echo "[*] glibc runtime integrity check failed; forcing repair of glibc packages..."
+        repair_glibc_runtime || true
     fi
 
     if ! command -v grun >/dev/null 2>&1; then
@@ -979,6 +1000,15 @@ if [ "$BIN_VALID" != "true" ]; then
 
     # Preflight verification after download
     if ! VER_OUT=$("${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+        if ! glibc_runtime_ok; then
+            echo -e "${YELLOW}[!] glibc runtime is invalid; repairing before retrying...${NC}"
+            repair_glibc_runtime || true
+            GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+            if [ -x "$GLIBC_LD" ]; then OC_RUN=("$GLIBC_LD"); else OC_RUN=("$PREFIX/bin/grun"); fi
+            VER_OUT=$("${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version 2>&1) || true
+        fi
+    fi
+    if ! "${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
         echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution under glibc loader.${NC}"
         echo "$VER_OUT" | tail -n 5
         exit 1
@@ -1028,13 +1058,32 @@ else
 fi
 
 glibc_runtime_ok() {
-    local ld="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
-    local libc="$PREFIX/glibc/lib/libc.so.6"
+    local libdir="$PREFIX/glibc/lib"
+    local ld="$libdir/ld-linux-aarch64.so.1"
+    local libc="$libdir/libc.so.6"
+    local p lib
     [ -x "$ld" ] || return 1
-    [ -f "$libc" ] || return 1
-    [ "$(od -An -tx1 -N4 "$libc" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
-    "$ld" --version >/dev/null 2>&1 || return 1
+    for lib in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0; do
+        p="$libdir/$lib"
+        [ -f "$p" ] || return 1
+        [ "$(od -An -tx1 -N4 "$p" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
+    done
+    "$ld" "$libc" >/dev/null 2>&1 || return 1
     return 0
+}
+
+repair_glibc_runtime() {
+    echo -e "${YELLOW}[*] Reinstalling glibc packages...${NC}"
+    apt-get update -y --allow-insecure-repositories >/dev/null 2>&1 || true
+    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+    apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    if ! glibc_runtime_ok; then
+        echo -e "${YELLOW}[*] Standard reinstall did not heal glibc; performing clean reinstall...${NC}"
+        pkg uninstall -y glibc 2>/dev/null || apt-get remove -y glibc 2>/dev/null || true
+        pkg install -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
+        apt-get install -y --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    fi
+    glibc_runtime_ok
 }
 
 RED='\033[0;31m'
@@ -1322,8 +1371,7 @@ fi
 if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     echo -e "${CYAN}[*] Starting deep self-healing repair of OpenCode binary & glibc runtime...${NC}"
     rm -f "$OPENCODE_BIN"
-    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
-    pkg install -y glibc-runner ca-certificates-glibc 2>/dev/null || true
+    repair_glibc_runtime || true
     curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited/main/install.sh | bash
     exit 0
 fi
@@ -1422,9 +1470,8 @@ repair_opencode_db
 
 # Self-heal corrupted/mixed glibc runtime before blaming the OpenCode binary
 if ! glibc_runtime_ok; then
-    echo -e "${YELLOW}[!] glibc runtime is corrupted (invalid libc.so.6 or loader). Reinstalling glibc packages...${NC}"
-    pkg install --reinstall -y glibc glibc-runner ca-certificates-glibc 2>/dev/null || \
-    apt-get install -y --reinstall --allow-unauthenticated --no-install-recommends glibc glibc-runner ca-certificates-glibc 2>/dev/null || true
+    echo -e "${YELLOW}[!] glibc runtime is corrupted (invalid libc.so.6 or loader). Repairing glibc packages...${NC}"
+    repair_glibc_runtime || true
     GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
     if [ -x "$GLIBC_LD" ]; then GRUN="$GLIBC_LD"; else GRUN="$PREFIX/bin/grun"; fi
     if ! glibc_runtime_ok; then
@@ -1471,7 +1518,37 @@ if ! "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
     echo -e "${GREEN}[+] OpenCode binary restored successfully.${NC}"
 fi
 
-exec "$GRUN" "$OPENCODE_BIN" "${PASSTHROUGH_ARGS[@]}"
+# Keep proxy alive for the whole OpenCode session (Android may kill the daemon)
+termux-wake-lock 2>/dev/null || true
+
+watch_proxy_loop() {
+    local fails=0
+    while true; do
+        sleep 8
+        if curl -s --max-time 3 http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+            fails=0
+        else
+            fails=$((fails + 1))
+            if [ "$fails" -ge 2 ]; then
+                "$PROXY_CLI" start >/dev/null 2>&1 || true
+                fails=0
+            fi
+        fi
+        if [ "$MODE" = "2" ] && ! curl -s --max-time 3 http://127.0.0.1:8085/healthz >/dev/null 2>&1; then
+            "$BRIDGE_CLI" start >/dev/null 2>&1 || true
+        fi
+    done
+}
+watch_proxy_loop &
+WATCH_PID=$!
+cleanup_watch() { kill "$WATCH_PID" 2>/dev/null || true; }
+trap cleanup_watch EXIT INT TERM
+
+STATUS=0
+"$GRUN" "$OPENCODE_BIN" "${PASSTHROUGH_ARGS[@]}" || STATUS=$?
+cleanup_watch
+trap - EXIT INT TERM
+exit $STATUS
 EOF
 chmod +x "$LOCAL_BIN/opencode"
 
