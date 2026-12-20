@@ -89,7 +89,7 @@ glibc_runtime_ok() {
     done
     # ld.so --version does not map libc. Execute libc.so.6 through the loader to
     # catch mixed/broken packages ("libc.so: invalid ELF header").
-    "$ld" "$libc" >/dev/null 2>&1 || return 1
+    env -u LD_PRELOAD "$ld" "$libc" >/dev/null 2>&1 || return 1
     return 0
 }
 
@@ -953,7 +953,7 @@ chmod 600 "$BRIDGE_CONFIG_DIR/config.json"
 # devices that falls through to Android's bionic linker ("Could not find a PHDR").
 GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
 if [ -x "$GLIBC_LD" ]; then
-    OC_RUN=("$GLIBC_LD")
+    OC_RUN=(env -u LD_PRELOAD "$GLIBC_LD")
 else
     OC_RUN=("$PREFIX/bin/grun")
 fi
@@ -1004,7 +1004,7 @@ if [ "$BIN_VALID" != "true" ]; then
             echo -e "${YELLOW}[!] glibc runtime is invalid; repairing before retrying...${NC}"
             repair_glibc_runtime || true
             GLIBC_LD="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
-            if [ -x "$GLIBC_LD" ]; then OC_RUN=("$GLIBC_LD"); else OC_RUN=("$PREFIX/bin/grun"); fi
+            if [ -x "$GLIBC_LD" ]; then OC_RUN=(env -u LD_PRELOAD "$GLIBC_LD"); else OC_RUN=("$PREFIX/bin/grun"); fi
             VER_OUT=$("${OC_RUN[@]}" "$LOCAL_BIN/opencode-bin" --version 2>&1) || true
         fi
     fi
@@ -1068,7 +1068,7 @@ glibc_runtime_ok() {
         [ -f "$p" ] || return 1
         [ "$(od -An -tx1 -N4 "$p" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
     done
-    "$ld" "$libc" >/dev/null 2>&1 || return 1
+    env -u LD_PRELOAD "$ld" "$libc" >/dev/null 2>&1 || return 1
     return 0
 }
 
@@ -1156,8 +1156,8 @@ except Exception:
 
     echo -n "[*] Checking OpenCode binary... "
     if [ -f "$OPENCODE_BIN" ]; then
-        if "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
-            VER=$("$GRUN" "$OPENCODE_BIN" --version 2>/dev/null | tr -d '\r\n')
+        if env -u LD_PRELOAD "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
+            VER=$(env -u LD_PRELOAD "$GRUN" "$OPENCODE_BIN" --version 2>/dev/null | tr -d '\r\n')
             echo -e "${GREEN}VALID (v$VER)${NC}"
         else
             echo -e "${RED}CORRUPTED / PHDR FAILURE (Run: opencode repair)${NC}"
@@ -1485,7 +1485,7 @@ if ! glibc_runtime_ok; then
 fi
 
 # Preflight check before exec to auto-heal corrupted binaries
-if ! "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
+if ! env -u LD_PRELOAD "$GRUN" "$OPENCODE_BIN" --version >/dev/null 2>&1; then
     echo -e "${YELLOW}[!] OpenCode binary is missing or corrupted (PHDR error). Running auto-recovery...${NC}"
     rm -f "$OPENCODE_BIN"
     TMP_CLI="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-cli.tgz"
@@ -1545,7 +1545,7 @@ cleanup_watch() { kill "$WATCH_PID" 2>/dev/null || true; }
 trap cleanup_watch EXIT INT TERM
 
 STATUS=0
-"$GRUN" "$OPENCODE_BIN" "${PASSTHROUGH_ARGS[@]}" || STATUS=$?
+env -u LD_PRELOAD "$GRUN" "$OPENCODE_BIN" "${PASSTHROUGH_ARGS[@]}" || STATUS=$?
 cleanup_watch
 trap - EXIT INT TERM
 exit $STATUS
