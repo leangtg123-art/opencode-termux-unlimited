@@ -1570,6 +1570,15 @@ if [ ! -f "$CONFIG_DIR/opencode.jsonc" ]; then
 {
   "$schema": "https://opencode.ai/config.json",
   "autoupdate": false,
+  "watcher": {
+    "ignore": [
+      "**/.local/**",
+      "**/.cache/**",
+      "**/.gemini/**",
+      "**/.opencode-proxy/**",
+      "**/.config/**"
+    ]
+  },
   "model": "opencode-unlimited-proxy/deepseek-v4.1-flash-free",
   "permission": {
     "*": "allow",
